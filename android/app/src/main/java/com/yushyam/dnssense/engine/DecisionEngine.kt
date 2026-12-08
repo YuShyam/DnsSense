@@ -68,19 +68,14 @@ object DecisionEngine {
             )
         }
 
-        if (snapshot.transport == NetworkTransport.WIFI) {
+        if (isBypassWifi(config, snapshot)) {
             val currentSsid = NetworkSnapshot.normalizeSsid(snapshot.ssid)
-            val matched = currentSsid.isNotEmpty() && config.bypassSsids.any {
-                NetworkSnapshot.normalizeSsid(it).equals(currentSsid, ignoreCase = true)
-            }
-            if (matched) {
-                return DecisionOutcome(
-                    targetMode = PrivateDnsMode.OPPORTUNISTIC,
-                    reason = DecisionReason.BYPASS_WIFI_SSID,
-                    detailZh = "Wi-Fi「$currentSsid」位於排除清單，切換為自動 DNS",
-                    isAdvisoryOnly = advisoryOnly
-                )
-            }
+            return DecisionOutcome(
+                targetMode = PrivateDnsMode.OPPORTUNISTIC,
+                reason = DecisionReason.BYPASS_WIFI_SSID,
+                detailZh = "Wi-Fi「$currentSsid」位於排除清單，切換為自動 DNS",
+                isAdvisoryOnly = advisoryOnly
+            )
         }
 
         if (snapshot.isCaptivePortal) {
@@ -88,6 +83,15 @@ object DecisionEngine {
                 targetMode = PrivateDnsMode.OPPORTUNISTIC,
                 reason = DecisionReason.CAPTIVE_PORTAL_DETECTED,
                 detailZh = "網路需要網頁登入認證，暫時切換為自動 DNS",
+                isAdvisoryOnly = advisoryOnly
+            )
+        }
+
+        if (snapshot.isPreConnect) {
+            return DecisionOutcome(
+                targetMode = null,
+                reason = DecisionReason.WIFI_CONNECTING,
+                detailZh = "Wi-Fi 正在連線取得位址，待連線建立後再評估 DNS",
                 isAdvisoryOnly = advisoryOnly
             )
         }
@@ -118,6 +122,32 @@ object DecisionEngine {
         )
     }
 
+    /**
+     * 判斷目前快照是否命中 Wi-Fi SSID 排除清單 (Bypass Wi-Fi SSID Check)
+     */
+    fun isBypassWifi(config: DnsSenseConfig, snapshot: NetworkSnapshot): Boolean {
+        if (snapshot.transport != NetworkTransport.WIFI) return false
+        val currentSsid = NetworkSnapshot.normalizeSsid(snapshot.ssid)
+        if (currentSsid.isEmpty()) return false
+        return config.bypassSsids.any {
+            NetworkSnapshot.normalizeSsid(it).equals(currentSsid, ignoreCase = true)
+        }
+    }
+
+    /**
+     * 判斷是否符合 0ms 快速通道條件，略過防抖延遲立即切回自動 DNS (Immediate Fast-Path Bypass Check)
+     */
+    fun shouldBypassImmediately(
+        config: DnsSenseConfig,
+        snapshot: NetworkSnapshot,
+        tempBypassNetworkKey: String?
+    ): Boolean {
+        if (!config.enabled || !HostnameValidator.isValid(config.hostname)) return false
+        val isTempBypass = !tempBypassNetworkKey.isNullOrBlank() &&
+            tempBypassNetworkKey == snapshot.networkKey
+        return isTempBypass || isBypassWifi(config, snapshot) || snapshot.isCaptivePortal
+    }
+
     fun shouldRunDotProbe(
         config: DnsSenseConfig,
         snapshot: NetworkSnapshot,
@@ -128,14 +158,9 @@ object DecisionEngine {
         if (!HostnameValidator.isValid(config.hostname)) return false
         if (!tempBypassNetworkKey.isNullOrBlank() && tempBypassNetworkKey == snapshot.networkKey) return false
         if (snapshot.transport == NetworkTransport.CELLULAR && config.bypassCellular) return false
-        if (snapshot.transport == NetworkTransport.WIFI) {
-            val currentSsid = NetworkSnapshot.normalizeSsid(snapshot.ssid)
-            if (currentSsid.isNotEmpty() && config.bypassSsids.any {
-                    NetworkSnapshot.normalizeSsid(it).equals(currentSsid, ignoreCase = true)
-                }
-            ) return false
-        }
+        if (isBypassWifi(config, snapshot)) return false
         if (snapshot.isCaptivePortal) return false
+        if (snapshot.isPreConnect) return false
         return true
     }
 
@@ -152,6 +177,7 @@ object DecisionEngine {
         return listOf(
             snapshot.networkKey,
             snapshot.isCaptivePortal.toString(),
+            snapshot.isPreConnect.toString(),
             config.enabled.toString(),
             config.hostname.trim().lowercase(),
             config.autoProbeEnabled.toString(),

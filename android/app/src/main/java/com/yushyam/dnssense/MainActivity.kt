@@ -471,7 +471,7 @@ fun DnsSenseApp(
                             onRunProbe = {
                                 isProbing = true
                                 scope.launch(Dispatchers.IO) {
-                                    val res = DotProber.probe(config.hostname)
+                                    val res = DotProber.probe(config.hostname, network = observer.currentTargetNetwork())
                                     withContext(Dispatchers.Main) {
                                         probeResult = res
                                         isProbing = false
@@ -1588,7 +1588,7 @@ private fun SettingsTab(
                         Text("版本與更新", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DnsPalette.Ink)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "目前版本：v$currentVersionName（啟動時自動檢查 GitHub 更新）",
+                            "目前版本：v$currentVersionName",
                             fontSize = 12.sp,
                             color = DnsPalette.InkMuted
                         )

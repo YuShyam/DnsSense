@@ -31,11 +31,14 @@ enum class NetworkTransport(val labelZh: String) {
 
 /**
  * 目前網路狀態快照 (Active Network Snapshot)
+ *
+ * @property isPreConnect 是否處於 Wi-Fi 預連線階段，尚未取得正式網路能力 (Pre-connect Wi-Fi state)
  */
 data class NetworkSnapshot(
     val transport: NetworkTransport,
     val ssid: String? = null,
-    val isCaptivePortal: Boolean = false
+    val isCaptivePortal: Boolean = false,
+    val isPreConnect: Boolean = false
 ) {
     val networkKey: String
         get() = when (transport) {
@@ -122,6 +125,7 @@ enum class DecisionReason(val labelZh: String) {
     BYPASS_CELLULAR("排除規則：行動網路 (4G/5G)"),
     BYPASS_WIFI_SSID("排除規則：位於排除 Wi-Fi 清單"),
     CAPTIVE_PORTAL_DETECTED("網路需網頁登入認證"),
+    WIFI_CONNECTING("Wi-Fi 連線中，等待取得位址後再評估"),
     DOT_PROBE_FAILED("853 埠連線失敗，自動切回預設 DNS"),
     DOT_PROBE_HEALTHY("853 埠連線正常，啟用私人 DNS"),
     DEFAULT_PRIVATE_DNS("一般網路，啟用私人 DNS")

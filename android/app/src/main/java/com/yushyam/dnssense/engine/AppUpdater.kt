@@ -91,7 +91,7 @@ object AppUpdater {
             try {
                 val code = conn.responseCode
                 if (code !in 200..299) {
-                    return Result.failure(IllegalStateException("GitHub API 回應碼：$code"))
+                    return Result.failure(IllegalStateException("無法連線至更新伺服器 ($code)"))
                 }
                 val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 parseReleaseJson(currentVer, body)

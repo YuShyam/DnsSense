@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -49,8 +50,13 @@ class DnsSenseService : Service() {
         observer = NetworkObserver(this)
         ensureChannels()
         startForeground(NOTIF_GUARD_ID, buildGuardNotification("正在檢查網路與 DNS 狀態..."))
-        observer.start { snapshot ->
-            scheduleEvaluation(snapshot, immediate = false)
+        observer.start { snapshot, targetNetwork ->
+            val fastPath = DecisionEngine.shouldBypassImmediately(
+                prefs.loadConfig(),
+                snapshot,
+                prefs.getTempBypassNetworkKey()
+            )
+            scheduleEvaluation(snapshot, targetNetwork, skipDelay = fastPath, forceReevaluate = false)
         }
     }
 
@@ -73,10 +79,20 @@ class DnsSenseService : Service() {
                         )
                     )
                 }
-                scheduleEvaluation(observer.currentSnapshot(), immediate = true)
+                scheduleEvaluation(
+                    observer.currentSnapshot(),
+                    observer.currentTargetNetwork(),
+                    skipDelay = true,
+                    forceReevaluate = true
+                )
             }
             else -> {
-                scheduleEvaluation(observer.currentSnapshot(), immediate = true)
+                scheduleEvaluation(
+                    observer.currentSnapshot(),
+                    observer.currentTargetNetwork(),
+                    skipDelay = true,
+                    forceReevaluate = true
+                )
             }
         }
         return START_STICKY
@@ -90,22 +106,32 @@ class DnsSenseService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun scheduleEvaluation(snapshot: NetworkSnapshot, immediate: Boolean) {
+    private fun scheduleEvaluation(
+        snapshot: NetworkSnapshot,
+        targetNetwork: Network?,
+        skipDelay: Boolean,
+        forceReevaluate: Boolean
+    ) {
         evalJob?.cancel()
         evalJob = serviceScope.launch {
-            if (!immediate) {
+            if (!skipDelay) {
                 delay(DEBOUNCE_MS)
             }
-            evaluateAndAct(snapshot, force = immediate)
+            evaluateAndAct(snapshot, targetNetwork, forceReevaluate = forceReevaluate)
         }
     }
 
-    private fun evaluateAndAct(snapshot: NetworkSnapshot, force: Boolean) {
+    private fun evaluateAndAct(
+        snapshot: NetworkSnapshot,
+        targetNetwork: Network?,
+        forceReevaluate: Boolean
+    ) {
         val config = prefs.loadConfig()
         var tempBypassKey = prefs.getTempBypassNetworkKey()
 
         if (!tempBypassKey.isNullOrBlank() &&
             snapshot.transport != NetworkTransport.NONE &&
+            !snapshot.isPreConnect &&
             tempBypassKey != snapshot.networkKey
         ) {
             prefs.setTempBypassNetworkKey(null)
@@ -113,14 +139,14 @@ class DnsSenseService : Service() {
         }
 
         val fingerprint = DecisionEngine.buildEvaluationFingerprint(config, snapshot, tempBypassKey)
-        if (!force && fingerprint == lastEvaluatedFingerprint) {
+        if (!forceReevaluate && fingerprint == lastEvaluatedFingerprint) {
             return
         }
         lastEvaluatedFingerprint = fingerprint
 
         val hasPermission = PrivateDnsController.hasWriteSecureSettings(this)
         val probeResult = if (DecisionEngine.shouldRunDotProbe(config, snapshot, tempBypassKey)) {
-            DotProber.probe(config.hostname)
+            DotProber.probe(config.hostname, network = targetNetwork)
         } else {
             null
         }

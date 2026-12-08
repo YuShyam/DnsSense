@@ -21,7 +21,3 @@ Thumbs.db
 *.bak
 *~
 .vscode/
-
-# 專案本機私密設定與備份
-backups/
-GEMINI.md

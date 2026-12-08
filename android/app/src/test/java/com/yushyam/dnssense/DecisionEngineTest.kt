@@ -192,6 +192,90 @@ class DecisionEngineTest {
     }
 
     @Test
+    fun preConnectBypassWifiTriggersImmediateOpportunistic() {
+        val snapshot = NetworkSnapshot(
+            transport = NetworkTransport.WIFI,
+            ssid = "\"Office_Corp\"",
+            isPreConnect = true
+        )
+        assertTrue(DecisionEngine.shouldBypassImmediately(baseConfig, snapshot, null))
+        assertFalse(DecisionEngine.shouldRunDotProbe(baseConfig, snapshot, null))
+
+        val outcome = DecisionEngine.evaluate(
+            config = baseConfig,
+            snapshot = snapshot,
+            tempBypassNetworkKey = null,
+            hasSecurePermission = true,
+            probeResult = null
+        )
+        assertEquals(PrivateDnsMode.OPPORTUNISTIC, outcome.targetMode)
+        assertEquals(DecisionReason.BYPASS_WIFI_SSID, outcome.reason)
+        assertFalse(outcome.isAdvisoryOnly)
+    }
+
+    @Test
+    fun preConnectNonBypassWifiWaitsWithoutChangingDns() {
+        val snapshot = NetworkSnapshot(
+            transport = NetworkTransport.WIFI,
+            ssid = "Cafe_Public",
+            isPreConnect = true
+        )
+        assertFalse(DecisionEngine.shouldBypassImmediately(baseConfig, snapshot, null))
+        assertFalse(DecisionEngine.shouldRunDotProbe(baseConfig, snapshot, null))
+
+        val outcome = DecisionEngine.evaluate(
+            config = baseConfig,
+            snapshot = snapshot,
+            tempBypassNetworkKey = null,
+            hasSecurePermission = true,
+            probeResult = null
+        )
+        assertNull(outcome.targetMode)
+        assertEquals(DecisionReason.WIFI_CONNECTING, outcome.reason)
+    }
+
+    @Test
+    fun evaluationFingerprintDistinguishesPreConnectTransition() {
+        val preConnect = NetworkSnapshot(
+            transport = NetworkTransport.WIFI,
+            ssid = "Cafe_Public",
+            isPreConnect = true
+        )
+        val connected = NetworkSnapshot(
+            transport = NetworkTransport.WIFI,
+            ssid = "Cafe_Public",
+            isPreConnect = false
+        )
+
+        val fpPre = DecisionEngine.buildEvaluationFingerprint(baseConfig, preConnect, null)
+        val fpConnected = DecisionEngine.buildEvaluationFingerprint(baseConfig, connected, null)
+        assertFalse(fpPre == fpConnected)
+    }
+
+    @Test
+    fun shouldBypassImmediatelyMatchesFastPathCasesOnly() {
+        val bypassWifi = NetworkSnapshot(NetworkTransport.WIFI, ssid = "home_pihole", isPreConnect = true)
+        val captiveWifi = NetworkSnapshot(NetworkTransport.WIFI, ssid = "Hotel_WiFi", isCaptivePortal = true)
+        val normalWifi = NetworkSnapshot(NetworkTransport.WIFI, ssid = "Cafe_Public")
+        val cellular = NetworkSnapshot(NetworkTransport.CELLULAR)
+        val cellularBypassConfig = baseConfig.copy(bypassCellular = true)
+
+        assertTrue(DecisionEngine.shouldBypassImmediately(baseConfig, bypassWifi, null))
+        assertTrue(DecisionEngine.shouldBypassImmediately(baseConfig, captiveWifi, null))
+        assertTrue(DecisionEngine.shouldBypassImmediately(baseConfig, normalWifi, normalWifi.networkKey))
+
+        assertFalse(DecisionEngine.shouldBypassImmediately(baseConfig, normalWifi, null))
+        assertFalse(DecisionEngine.shouldBypassImmediately(baseConfig, normalWifi, "wifi:Other_SSID"))
+        assertFalse(DecisionEngine.shouldBypassImmediately(cellularBypassConfig, cellular, null))
+
+        val disabledConfig = baseConfig.copy(enabled = false)
+        assertFalse(DecisionEngine.shouldBypassImmediately(disabledConfig, bypassWifi, null))
+
+        val invalidHostConfig = baseConfig.copy(hostname = "invalid host")
+        assertFalse(DecisionEngine.shouldBypassImmediately(invalidHostConfig, bypassWifi, null))
+    }
+
+    @Test
     fun appUpdaterComparesSemanticVersionsAndParsesGitHubReleaseJson() {
         assertTrue(AppUpdater.isNewerVersion("0.2.0", "v0.2.1"))
         assertTrue(AppUpdater.isNewerVersion("v0.2.1", "v0.3.0"))
